@@ -1,0 +1,34 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "wavehouse verbinden",
+        "description": "Erstelle in wavehouse unter Einstellungen → API-Schlüssel einen Schlüssel.",
+        "data": {
+          "url": "Adresse von wavehouse",
+          "key": "API-Schlüssel"
+        },
+        "data_description": {
+          "url": "Zum Beispiel https://musik.example.com",
+          "key": "Beginnt mit wh_"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Neuer API-Schlüssel",
+        "description": "Der Schlüssel für {url} geht nicht mehr. Erstelle in wavehouse unter Einstellungen → API-Schlüssel einen neuen.",
+        "data": {
+          "key": "API-Schlüssel"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Der API-Schlüssel ist falsch oder wurde gelöscht.",
+      "cannot_connect": "wavehouse ist unter dieser Adresse nicht erreichbar."
+    },
+    "abort": {
+      "already_configured": "Dieser wavehouse-Nutzer ist schon eingerichtet.",
+      "reauth_successful": "Der neue Schlüssel funktioniert.",
+      "wrong_user": "Dieser Schlüssel gehört zu einem anderen wavehouse-Nutzer."
+    }
+  }
+}

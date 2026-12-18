@@ -1,0 +1,34 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect wavehouse",
+        "description": "Create an API key in wavehouse under Settings → API keys.",
+        "data": {
+          "url": "Address of wavehouse",
+          "key": "API key"
+        },
+        "data_description": {
+          "url": "For example https://music.example.com",
+          "key": "Starts with wh_"
+        }
+      },
+      "reauth_confirm": {
+        "title": "New API key",
+        "description": "The key for {url} no longer works. Create a new one in wavehouse under Settings → API keys.",
+        "data": {
+          "key": "API key"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "The API key is wrong or was deleted.",
+      "cannot_connect": "wavehouse cannot be reached at this address."
+    },
+    "abort": {
+      "already_configured": "This wavehouse user is already set up.",
+      "reauth_successful": "The new key works.",
+      "wrong_user": "This key belongs to another wavehouse user."
+    }
+  }
+}
