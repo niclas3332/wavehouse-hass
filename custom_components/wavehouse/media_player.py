@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
@@ -22,8 +23,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import WavehouseConfigEntry
-from .api import WavehouseConflict, WavehouseConnectionError, WavehouseError
-from .browse import browse, resolve
+from .api import WavehouseAuthError, WavehouseConflict, WavehouseConnectionError, WavehouseError
+from .browse import browse, parse, resolve
 from .commands import (
     next_body,
     play_body,
@@ -74,6 +75,13 @@ def ha_error(key: str, **placeholders: str) -> HomeAssistantError:
     return HomeAssistantError(translation_domain=DOMAIN, translation_key=key, translation_placeholders=placeholders)
 
 
+def command_error(hub: WavehouseHub, err: Exception) -> HomeAssistantError:
+    """The error of a failed request; a refused key starts the reauth."""
+    if isinstance(err, WavehouseAuthError):
+        hub.start_reauth()
+    return ha_error("command_failed", error=str(err))
+
+
 class WavehousePlayer(MediaPlayerEntity):
     """Mirrors and controls the shared player of the user."""
 
@@ -90,6 +98,8 @@ class WavehousePlayer(MediaPlayerEntity):
         self._attr_device_info = device_info(entry)
         # the device id of Home Assistant in wavehouse; it never plays the sound
         self.device_id = f"home-assistant-{entry.entry_id}"
+        # one command after the other, like the pushes of the web player
+        self._lock = asyncio.Lock()
 
     async def async_added_to_hass(self) -> None:
         self.async_on_remove(self.hub.add_listener(self.async_write_ha_state))
@@ -223,7 +233,7 @@ class WavehousePlayer(MediaPlayerEntity):
         try:
             await self.hub.client.transfer(device)
         except (WavehouseError, WavehouseConnectionError) as err:
-            raise ha_error("command_failed", error=str(err)) from err
+            raise command_error(self.hub, err) from err
         await self.hub.reload()
 
     async def _pick_output(self) -> None:
@@ -245,15 +255,24 @@ class WavehousePlayer(MediaPlayerEntity):
     # ---------- commands ----------
 
     async def send(self, build: Callable[[dict[str, Any]], dict[str, Any]], need_queue: bool = True) -> None:
-        """Sends a change; on QUEUE_CHANGED it reloads and tries once more.
-        A change that plays picks an output first when none is active."""
+        async with self._lock:
+            await self._send(build, need_queue)
+
+    async def _send(self, build: Callable[[dict[str, Any]], dict[str, Any]], need_queue: bool = True) -> None:
+        """Sends a change; on QUEUE_CHANGED it reloads and sends it once more
+        with the whole queue (the stored one may still hold deleted songs).
+        A change that plays picks an output first when none is online."""
         for attempt in (0, 1):
             if not self.hub.player or (need_queue and not self.hub.player["queue"]):
                 raise ha_error("nothing_to_play")
             body = build(self.hub.player)
-            if body["playing"] and not self.hub.player["activeDevice"]:
+            if body["playing"] and not self._online(self.hub.player["activeDevice"]):
                 await self._pick_output()
                 body = build(self.hub.player)
+            if attempt and "queue" not in body:
+                p = self.hub.player
+                body["queue"] = [t["id"] for t in p["queue"]]
+                body["original"] = list(p.get("original") or body["queue"])
             try:
                 view = await self.hub.client.put_player(body)
             except WavehouseConflict as err:
@@ -262,7 +281,7 @@ class WavehousePlayer(MediaPlayerEntity):
                 await self.hub.reload()
                 continue
             except (WavehouseError, WavehouseConnectionError) as err:
-                raise ha_error("command_failed", error=str(err)) from err
+                raise command_error(self.hub, err) from err
             await self.hub.apply_player(view)
             return
 
@@ -296,7 +315,8 @@ class WavehousePlayer(MediaPlayerEntity):
             raise ha_error("unknown_source", source=source)
         if self.hub.player is None:
             raise ha_error("nothing_to_play")
-        await self._transfer(device)
+        async with self._lock:
+            await self._transfer(device)
         self.hass.config_entries.async_update_entry(self.entry, options={**self.entry.options, OPT_LAST_SOURCE: device})
 
     # ---------- media browser ----------
@@ -312,18 +332,26 @@ class WavehousePlayer(MediaPlayerEntity):
         try:
             ids, start, context = await resolve(self.hub.client, self.hass.config.language, media_id)
         except (WavehouseError, WavehouseConnectionError) as err:
-            raise ha_error("command_failed", error=str(err)) from err
+            raise command_error(self.hub, err) from err
         if not ids:
             raise ha_error("nothing_to_play")
+        async with self._lock:
+            await self._play_media(ids, start, context, enqueue, parse(media_id)[2] is not None)
+
+    async def _play_media(
+        self, ids: list[str], start: int, context: Any, enqueue: MediaPlayerEnqueue | None, one_song: bool
+    ) -> None:
         p = self.hub.player
         if enqueue in (MediaPlayerEnqueue.NEXT, MediaPlayerEnqueue.ADD) and p and p["queue"]:
-            await self.send(lambda p: self._enqueue_body(p, ids, enqueue == MediaPlayerEnqueue.NEXT))
+            # a song inside a list ("?start=") adds only that song
+            new = [ids[start]] if one_song else ids
+            await self._send(lambda p: self._enqueue_body(p, new, enqueue == MediaPlayerEnqueue.NEXT))
             return
         if start >= MAX_QUEUE:
             ids, start = ids[start : start + MAX_QUEUE], 0
         else:
             ids = ids[:MAX_QUEUE]
-        if not p or not p["activeDevice"]:
+        if not p or not self._online(p["activeDevice"]):
             last = self.entry.options.get(OPT_LAST_SOURCE, "")
             if not self._online(last):
                 raise ha_error("no_output")
@@ -332,10 +360,10 @@ class WavehousePlayer(MediaPlayerEntity):
                 try:
                     await self.hub.client.put_player(queue_body(None, self.device_id, ids, start, context, playing=False))
                 except (WavehouseError, WavehouseConnectionError) as err:
-                    raise ha_error("command_failed", error=str(err)) from err
+                    raise command_error(self.hub, err) from err
                 await self.hub.reload()
             await self._transfer(last)
-        await self.send(lambda p: queue_body(p, self.device_id, ids, start, context), need_queue=False)
+        await self._send(lambda p: queue_body(p, self.device_id, ids, start, context), need_queue=False)
 
     def _enqueue_body(self, p: dict[str, Any], ids: list[str], after_current: bool) -> dict[str, Any]:
         """Adds songs after the current one or at the end; song and playing stay."""

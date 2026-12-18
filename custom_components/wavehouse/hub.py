@@ -97,6 +97,8 @@ class WavehouseHub:
                 await self._task
             except asyncio.CancelledError:
                 pass
+            except Exception:  # noqa: BLE001 - the task already logged it
+                pass
             self._task = None
 
     async def _run(self) -> None:
@@ -105,12 +107,14 @@ class WavehouseHub:
             try:
                 await self._stream()
             except WavehouseAuthError:
-                _LOGGER.warning("wavehouse refused the API key")
                 self._set_connected(False)
-                self.entry.async_start_reauth(self.hass)
+                self.start_reauth()
                 return
             except (WavehouseConnectionError, WavehouseError, TimeoutError) as err:
                 _LOGGER.debug("wavehouse event stream ended: %s", err)
+            except Exception:
+                # an answer of an unexpected shape: connect again, do not stop
+                _LOGGER.exception("unexpected error on the wavehouse event stream")
             if self.connected:
                 attempt = 0
             self._set_connected(False)
@@ -134,6 +138,12 @@ class WavehouseHub:
                 elif topic == "likes":
                     self._on_like(event.get("data") or {})
 
+    @callback
+    def start_reauth(self) -> None:
+        """wavehouse refused the key (deleted): Home Assistant asks for a new one."""
+        _LOGGER.warning("wavehouse refused the API key")
+        self.entry.async_start_reauth(self.hass)
+
     def _set_connected(self, connected: bool) -> None:
         if self.connected != connected:
             self.connected = connected
@@ -142,6 +152,9 @@ class WavehouseHub:
     async def apply_player(self, data: dict[str, Any]) -> None:
         """Takes a player view (event or answer of a push); a new queue is loaded."""
         p = self.player
+        if p is not None and data.get("version", 0) <= p["version"]:
+            # older than what Home Assistant knows (an answer that came late)
+            return
         index = data.get("index", 0)
         if (
             p is None

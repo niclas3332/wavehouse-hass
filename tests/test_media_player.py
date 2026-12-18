@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from homeassistant.components.media_player import (
     ATTR_INPUT_SOURCE,
@@ -196,3 +198,59 @@ async def test_cover_image(hass, wavehouse, setup):
     data, ctype = await ent.async_get_media_image()
     assert data == b"\xff\xd8cover-a"
     assert ctype == "image/jpeg"
+
+
+async def test_deleted_song_in_queue_does_not_block_commands(hass, wavehouse, setup):
+    # song a is deleted; the stored queue still has it, GET /me/player not
+    wavehouse.deleted = {"a"}
+    wavehouse.state.update(index=2, version=7)
+    # Home Assistant loads the player after the song was deleted (e.g. at start)
+    await setup.reload()
+    assert setup.player["index"] == 1 and len(setup.player["queue"]) == 2
+    await call(hass, SERVICE_MEDIA_PAUSE)
+    assert wavehouse.state["playing"] is False
+    assert wavehouse.queue == ["b", "c"] and wavehouse.state["index"] == 1
+    await call(hass, SERVICE_MEDIA_PREVIOUS_TRACK)
+    assert wavehouse.player_view()["trackId"] == "b"
+
+
+async def test_offline_active_device_counts_as_no_output(hass, wavehouse, setup, entry):
+    wavehouse.state.update(activeDevice="cast-ap-gone", playing=False, version=11)
+    wavehouse.push_player()
+    await until(lambda: setup.version == 11)
+    with pytest.raises(HomeAssistantError) as err:
+        await call(hass, SERVICE_MEDIA_PLAY)
+    assert err.value.translation_key == "no_output"
+    assert not any(b["playing"] for b in wavehouse.puts())
+    hass.config_entries.async_update_entry(entry, options={OPT_LAST_SOURCE: "tab-1-abcdefgh"})
+    await call(hass, SERVICE_MEDIA_PLAY)
+    assert wavehouse.state["activeDevice"] == "tab-1-abcdefgh" and wavehouse.state["playing"] is True
+
+
+async def test_older_answer_does_not_roll_back(hass, wavehouse, setup):
+    newer = {**wavehouse.player_view(), "version": 9, "playing": False}
+    await setup.apply_player(newer)
+    await setup.apply_player({**wavehouse.player_view(), "version": 5, "playing": True})
+    assert setup.player["version"] == 9 and setup.player["playing"] is False
+
+
+async def test_commands_run_one_after_another(hass, wavehouse, setup):
+    await asyncio.gather(call(hass, SERVICE_MEDIA_NEXT_TRACK), call(hass, SERVICE_MEDIA_NEXT_TRACK))
+    assert wavehouse.state["index"] == 2
+
+
+async def test_401_on_a_command_starts_reauth(hass, wavehouse, setup):
+    wavehouse.key_valid = False
+    with pytest.raises(HomeAssistantError):
+        await call(hass, SERVICE_MEDIA_PAUSE)
+    await hass.async_block_till_done()
+    flows = hass.config_entries.flow.async_progress_by_handler("wavehouse")
+    assert [f["context"]["source"] for f in flows] == ["reauth"]
+
+
+async def test_unexpected_event_does_not_stop_the_hub(hass, wavehouse, setup):
+    wavehouse.push("likes", ["not", "a", "dict"])
+    wavehouse.state.update(index=1, version=5)
+    wavehouse.push_player()
+    # the hub connects again and loads the player
+    await until(lambda: hass.states.get(ENTITY).attributes.get("media_title") == "Song b")

@@ -133,3 +133,11 @@ async def test_play_media_for_a_new_user(hass, wavehouse, entry):
     assert wavehouse.puts()[0]["playing"] is False  # the queue first, without sound
     assert wavehouse.puts()[-1]["playing"] is True
     await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_enqueue_one_song_of_a_list_adds_only_that_song(hass, wavehouse, setup):  # noqa: F811
+    await play(hass, "wavehouse://playlist/p1?start=1", enqueue="add")
+    assert wavehouse.puts()[-1]["queue"] == ["a", "b", "c", "d"]
+    await until(lambda: len(setup.player["queue"]) == 4)
+    await play(hass, "wavehouse://playlist/p1?start=0", enqueue="next")
+    assert wavehouse.puts()[-1]["queue"] == ["a", "c", "b", "c", "d"]

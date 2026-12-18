@@ -46,6 +46,9 @@ class FakeWavehouse:
             "queueVersion": 1,
         }
         self.has_player = True
+        # songs deleted from the library: GET /me/player leaves them out, the
+        # stored queue keeps them (like the real server)
+        self.deleted: set[str] = set()
         self.devices: list[dict] = [
             {"id": "tab-1-abcdefgh", "browser": "Chrome", "os": "macOS"},
             {"id": "cast-ap-kitchen", "browser": "", "os": "", "kind": "airplay", "name": "Kitchen"},
@@ -150,9 +153,19 @@ class FakeWavehouse:
     async def _player(self, _: web.Request) -> web.Response:
         if not self.has_player:
             return web.json_response(None)
-        return web.json_response(
-            {**self.player_view(), "queue": [self.tracks[t] for t in self.queue], "original": self.original}
-        )
+        view = self.player_view()
+        index, kept = 0, 0
+        for i, t in enumerate(self.queue):
+            if i == self.state["index"]:
+                index = kept
+                if t in self.deleted:
+                    view["positionMs"] = 0
+            if t not in self.deleted:
+                kept += 1
+        queue = [self.tracks[t] for t in self.queue if t not in self.deleted]
+        index = min(index, max(0, len(queue) - 1))
+        original = [t for t in self.original if t not in self.deleted]
+        return web.json_response({**view, "index": index, "queue": queue, "original": original})
 
     async def _put_player(self, request: web.Request) -> web.Response:
         body = request["body"]

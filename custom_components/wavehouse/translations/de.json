@@ -33,7 +33,7 @@
   },
   "exceptions": {
     "no_output": {
-      "message": "Wähle zuerst eine Ausgabe (Quelle des wavehouse-Players)."
+      "message": "Wähle zuerst eine Ausgabe."
     },
     "nothing_to_play": {
       "message": "Nichts zum Abspielen: Die Warteschlange ist leer."

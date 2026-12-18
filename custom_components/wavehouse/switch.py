@@ -11,7 +11,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import WavehouseConfigEntry
 from .api import WavehouseConnectionError, WavehouseError
 from .hub import WavehouseHub
-from .media_player import device_info, ha_error
+from .media_player import command_error, device_info, ha_error
 
 
 async def async_setup_entry(
@@ -59,7 +59,7 @@ class LikedSwitch(SwitchEntity):
         except (WavehouseError, WavehouseConnectionError) as err:
             t["liked"] = before
             self.hub.notify()
-            raise ha_error("command_failed", error=str(err)) from err
+            raise command_error(self.hub, err) from err
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         await self._set(True)

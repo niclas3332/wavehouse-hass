@@ -33,7 +33,7 @@
   },
   "exceptions": {
     "no_output": {
-      "message": "Choose an output first (source of the wavehouse player)."
+      "message": "Choose an output first."
     },
     "nothing_to_play": {
       "message": "Nothing to play: the queue is empty."
