@@ -88,3 +88,35 @@ def shuffle_body(
     body = _body({**player, "queue": [{"id": t} for t in queue]}, device, new_index, position_ms, player["playing"])
     body.update(shuffle=on, queue=queue, original=original)
     return body
+
+
+def queue_body(
+    player: dict[str, Any] | None,
+    device: str,
+    ids: list[str],
+    start: int,
+    context: Any,
+    playing: bool = True,
+    rng: random.Random | None = None,
+) -> dict[str, Any]:
+    """A new queue that plays from ids[start] (with shuffle on: that song first,
+    the rest shuffled), like play() of the web player."""
+    shuffle = bool(player and player["shuffle"])
+    queue, index = list(ids), start
+    if shuffle and ids:
+        rest = [t for i, t in enumerate(ids) if i != start]
+        (rng or random.Random()).shuffle(rest)
+        queue, index = [ids[start], *rest], 0
+    return {
+        "device": device,
+        "queue": queue,
+        "original": list(ids),
+        "trackId": queue[index] if queue else "",
+        "index": index,
+        "positionMs": 0,
+        "playing": playing,
+        "shuffle": shuffle,
+        "repeat": player["repeat"] if player else "off",
+        "context": context,
+        "baseVersion": player["version"] if player else 0,
+    }

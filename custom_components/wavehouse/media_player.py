@@ -7,6 +7,8 @@ from datetime import datetime
 from typing import Any
 
 from homeassistant.components.media_player import (
+    BrowseMedia,
+    MediaPlayerEnqueue,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
     MediaPlayerState,
@@ -21,8 +23,18 @@ from homeassistant.util import dt as dt_util
 
 from . import WavehouseConfigEntry
 from .api import WavehouseConflict, WavehouseConnectionError, WavehouseError
-from .commands import next_body, play_body, previous_body, repeat_body, seek_body, shuffle_body, volume_body
-from .const import DOMAIN, OPT_LAST_SOURCE
+from .browse import browse, resolve
+from .commands import (
+    next_body,
+    play_body,
+    previous_body,
+    queue_body,
+    repeat_body,
+    seek_body,
+    shuffle_body,
+    volume_body,
+)
+from .const import DOMAIN, MAX_QUEUE, OPT_LAST_SOURCE
 from .hub import WavehouseHub
 
 FEATURES = (
@@ -36,6 +48,9 @@ FEATURES = (
     | MediaPlayerEntityFeature.SHUFFLE_SET
     | MediaPlayerEntityFeature.REPEAT_SET
     | MediaPlayerEntityFeature.SELECT_SOURCE
+    | MediaPlayerEntityFeature.BROWSE_MEDIA
+    | MediaPlayerEntityFeature.PLAY_MEDIA
+    | MediaPlayerEntityFeature.MEDIA_ENQUEUE
 )
 
 
@@ -229,11 +244,11 @@ class WavehousePlayer(MediaPlayerEntity):
 
     # ---------- commands ----------
 
-    async def send(self, build: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+    async def send(self, build: Callable[[dict[str, Any]], dict[str, Any]], need_queue: bool = True) -> None:
         """Sends a change; on QUEUE_CHANGED it reloads and tries once more.
         A change that plays picks an output first when none is active."""
         for attempt in (0, 1):
-            if not self.hub.player or not self.hub.player["queue"]:
+            if not self.hub.player or (need_queue and not self.hub.player["queue"]):
                 raise ha_error("nothing_to_play")
             body = build(self.hub.player)
             if body["playing"] and not self.hub.player["activeDevice"]:
@@ -283,3 +298,50 @@ class WavehousePlayer(MediaPlayerEntity):
             raise ha_error("nothing_to_play")
         await self._transfer(device)
         self.hass.config_entries.async_update_entry(self.entry, options={**self.entry.options, OPT_LAST_SOURCE: device})
+
+    # ---------- media browser ----------
+
+    async def async_browse_media(
+        self, media_content_type: MediaType | str | None = None, media_content_id: str | None = None
+    ) -> BrowseMedia:
+        return await browse(self.hub.client, self.hass.config.language, media_content_id)
+
+    async def async_play_media(
+        self, media_type: MediaType | str, media_id: str, enqueue: MediaPlayerEnqueue | None = None, **kwargs: Any
+    ) -> None:
+        try:
+            ids, start, context = await resolve(self.hub.client, self.hass.config.language, media_id)
+        except (WavehouseError, WavehouseConnectionError) as err:
+            raise ha_error("command_failed", error=str(err)) from err
+        if not ids:
+            raise ha_error("nothing_to_play")
+        p = self.hub.player
+        if enqueue in (MediaPlayerEnqueue.NEXT, MediaPlayerEnqueue.ADD) and p and p["queue"]:
+            await self.send(lambda p: self._enqueue_body(p, ids, enqueue == MediaPlayerEnqueue.NEXT))
+            return
+        if start >= MAX_QUEUE:
+            ids, start = ids[start : start + MAX_QUEUE], 0
+        else:
+            ids = ids[:MAX_QUEUE]
+        if not p or not p["activeDevice"]:
+            last = self.entry.options.get(OPT_LAST_SOURCE, "")
+            if not self._online(last):
+                raise ha_error("no_output")
+            if p is None:
+                # a new user has no player yet: the queue first, without sound
+                try:
+                    await self.hub.client.put_player(queue_body(None, self.device_id, ids, start, context, playing=False))
+                except (WavehouseError, WavehouseConnectionError) as err:
+                    raise ha_error("command_failed", error=str(err)) from err
+                await self.hub.reload()
+            await self._transfer(last)
+        await self.send(lambda p: queue_body(p, self.device_id, ids, start, context), need_queue=False)
+
+    def _enqueue_body(self, p: dict[str, Any], ids: list[str], after_current: bool) -> dict[str, Any]:
+        """Adds songs after the current one or at the end; song and playing stay."""
+        cur = [t["id"] for t in p["queue"]]
+        new = ids[: max(0, MAX_QUEUE - len(cur))]
+        queue = cur[: p["index"] + 1] + new + cur[p["index"] + 1 :] if after_current else cur + new
+        body = play_body(p, self.device_id, self._position_ms(), p["playing"])
+        body.update(queue=queue, original=list(p.get("original") or cur) + new)
+        return body

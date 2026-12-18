@@ -105,3 +105,12 @@ def test_shuffle_off_returns_to_original_at_the_current_song():
     assert body["shuffle"] is False
     assert body["queue"] == ["a", "b", "c"]
     assert (body["index"], body["trackId"]) == (2, "c")
+
+
+def test_queue_body_with_shuffle_starts_with_the_chosen_song():
+    body = c.queue_body(player(shuffle=True), DEV, ["p", "q", "r", "s"], 2, {"label": "L", "href": "/x"}, rng=random.Random(2))
+    assert body["queue"][0] == "r" and sorted(body["queue"]) == ["p", "q", "r", "s"]
+    assert body["original"] == ["p", "q", "r", "s"]
+    assert (body["index"], body["trackId"], body["shuffle"]) == (0, "r", True)
+    plain = c.queue_body(None, DEV, ["p", "q"], 1, None, playing=False)
+    assert (plain["queue"], plain["index"], plain["playing"], plain["baseVersion"]) == (["p", "q"], 1, False, 0)
