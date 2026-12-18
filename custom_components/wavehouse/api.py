@@ -137,7 +137,9 @@ class WavehouseClient:
     async def events(self) -> AsyncIterator[dict]:
         """The live events of the user (Server-Sent Events) until the stream ends.
 
-        A ping of the server is yielded as {"topic": "ping"}.
+        First {"topic": "_open"} once the stream is open (load the full state
+        then, so no change is missed); a ping of the server comes as
+        {"topic": "ping"}.
         """
         try:
             async with self.session.get(
@@ -149,6 +151,7 @@ class WavehouseClient:
                     raise WavehouseAuthError(401, "NOT_LOGGED_IN")
                 if resp.status >= 400:
                     raise WavehouseError(resp.status, f"HTTP_{resp.status}")
+                yield {"topic": "_open"}
                 name, data = "", []
                 async for raw in resp.content:
                     line = raw.decode("utf-8", "replace").rstrip("\r\n")
