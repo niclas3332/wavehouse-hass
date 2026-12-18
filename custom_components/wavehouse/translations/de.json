@@ -44,5 +44,12 @@
     "command_failed": {
       "message": "wavehouse hat den Befehl nicht angenommen: {error}"
     }
+  },
+  "entity": {
+    "switch": {
+      "song_liked": {
+        "name": "Song geliked"
+      }
+    }
   }
 }

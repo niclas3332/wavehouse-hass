@@ -12,7 +12,7 @@ from .api import WavehouseAuthError, WavehouseClient, WavehouseConnectionError, 
 from .const import CONF_KEY
 from .hub import WavehouseHub
 
-PLATFORMS: list[Platform] = [Platform.MEDIA_PLAYER]
+PLATFORMS: list[Platform] = [Platform.MEDIA_PLAYER, Platform.SWITCH]
 
 type WavehouseConfigEntry = ConfigEntry[WavehouseHub]
 
