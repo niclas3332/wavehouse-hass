@@ -30,5 +30,19 @@
       "reauth_successful": "Der neue Schlüssel funktioniert.",
       "wrong_user": "Dieser Schlüssel gehört zu einem anderen wavehouse-Nutzer."
     }
+  },
+  "exceptions": {
+    "no_output": {
+      "message": "Wähle zuerst eine Ausgabe (Quelle des wavehouse-Players)."
+    },
+    "nothing_to_play": {
+      "message": "Nichts zum Abspielen: Die Warteschlange ist leer."
+    },
+    "unknown_source": {
+      "message": "Die Ausgabe {source} ist nicht online."
+    },
+    "command_failed": {
+      "message": "wavehouse hat den Befehl nicht angenommen: {error}"
+    }
   }
 }

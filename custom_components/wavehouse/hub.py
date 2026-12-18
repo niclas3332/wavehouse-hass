@@ -127,7 +127,7 @@ class WavehouseHub:
                     await self.reload()
                     self._set_connected(True)
                 elif topic == "player":
-                    await self._on_player(event.get("data") or {})
+                    await self.apply_player(event.get("data") or {})
                 elif topic == "devices":
                     self.devices = event.get("data") or []
                     self.notify()
@@ -139,7 +139,8 @@ class WavehouseHub:
             self.connected = connected
             self.notify()
 
-    async def _on_player(self, data: dict[str, Any]) -> None:
+    async def apply_player(self, data: dict[str, Any]) -> None:
+        """Takes a player view (event or answer of a push); a new queue is loaded."""
         p = self.player
         index = data.get("index", 0)
         if (

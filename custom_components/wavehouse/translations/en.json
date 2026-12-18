@@ -30,5 +30,19 @@
       "reauth_successful": "The new key works.",
       "wrong_user": "This key belongs to another wavehouse user."
     }
+  },
+  "exceptions": {
+    "no_output": {
+      "message": "Choose an output first (source of the wavehouse player)."
+    },
+    "nothing_to_play": {
+      "message": "Nothing to play: the queue is empty."
+    },
+    "unknown_source": {
+      "message": "The output {source} is not online."
+    },
+    "command_failed": {
+      "message": "wavehouse did not take the command: {error}"
+    }
   }
 }
